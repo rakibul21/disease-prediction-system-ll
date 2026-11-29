@@ -1,7 +1,7 @@
-"""HTTP clients for the three back-end services (standard library only).
+"""HTTP client for the prediction service (standard library only).
 
 Every call has a timeout. If a service cannot be reached, ServiceUnavailable is raised
-and the gateway shows a friendly 503 page instead of crashing.
+and the web service shows a friendly 503 page instead of crashing.
 """
 import json
 import os
@@ -9,13 +9,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-URLS = {
-    "auth": os.environ.get("AUTH_URL", "http://127.0.0.1:5001"),
-    "prediction": os.environ.get("PREDICTION_URL", "http://127.0.0.1:5002"),
-    "history": os.environ.get("HISTORY_URL", "http://127.0.0.1:5003"),
-}
+URLS = {"prediction": os.environ.get("PREDICTION_URL", "http://127.0.0.1:5002")}
 INTERNAL_KEY = os.environ.get("INTERNAL_API_KEY", "")
 TIMEOUT = float(os.environ.get("SERVICE_TIMEOUT", "5"))
+# a service that sleeps (free hosts) needs about a minute to wake up: raise this there
+HEALTH_TIMEOUT = float(os.environ.get("HEALTH_TIMEOUT", "2"))
 
 
 class ServiceUnavailable(Exception):
@@ -48,19 +46,6 @@ def _json(raw):
         return None
 
 
-# ---- auth ----
-def register(name, email, password):
-    return call("auth", "POST", "/register", {"name": name, "email": email, "password": password})
-
-
-def login(email, password):
-    return call("auth", "POST", "/login", {"email": email, "password": password})
-
-
-def users():
-    return call("auth", "GET", "/users")[1]["users"]
-
-
 # ---- prediction ----
 _cache = {}
 
@@ -90,34 +75,11 @@ def model_accuracy():
     return call("prediction", "GET", "/model")[1]["accuracy"] * 100
 
 
-# ---- history ----
-def save_prediction(user_id, symptoms_, results):
-    return call("history", "POST", "/predictions",
-                {"user_id": user_id, "symptoms": symptoms_, "results": results})[1]["id"]
-
-
-def history_of(user_id):
-    return call("history", "GET", "/predictions", params={"user_id": user_id})[1]["predictions"]
-
-
-def prediction(pid):
-    status, body = call("history", "GET", f"/predictions/{pid}")
-    return body if status == 200 else None
-
-
-def delete_prediction(pid, user_id):
-    return call("history", "DELETE", f"/predictions/{pid}", params={"user_id": user_id})
-
-
-def stats():
-    return call("history", "GET", "/stats")[1]
-
-
 # ---- health ----
-def health(service):
+def health(service="prediction"):
     """'ok' or 'down' for one service."""
     try:
-        status, _ = call(service, "GET", "/health", timeout=2)
+        status, _ = call(service, "GET", "/health", timeout=HEALTH_TIMEOUT)
         return "ok" if status == 200 else "down"
     except ServiceUnavailable:
         return "down"

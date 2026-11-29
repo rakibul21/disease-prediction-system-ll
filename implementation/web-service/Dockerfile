@@ -1,4 +1,4 @@
-# auth-service - container image
+# web-service - container image
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     APP_ENV=production \
     TRUST_PROXY=1 \
     HOST=0.0.0.0 \
-    PORT=5001
+    PORT=5000
 
 WORKDIR /app
 
@@ -19,9 +19,9 @@ COPY . .
 RUN useradd --create-home appuser && chown -R appuser /app
 USER appuser
 
-EXPOSE 5001
+EXPOSE 5000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT','5001'), timeout=3)" || exit 1
+  CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT','5000'), timeout=3)" || exit 1
 
 CMD ["gunicorn", "-c", "gunicorn.conf.py", "app:app"]

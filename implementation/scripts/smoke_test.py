@@ -38,7 +38,7 @@ def wait_ready(timeout=120):
     return False
 
 
-check(wait_ready(), "gateway /ready: all services are up")
+check(wait_ready(), "/ready: web and prediction services are up")
 c = Client(BASE)
 email = f"smoke-{uuid.uuid4().hex[:8]}@example.com"
 check(c.post("/register", data={"name": "Smoke Test", "email": email, "password": "secret1"}).status_code == 302, "register")

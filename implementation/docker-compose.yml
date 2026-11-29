@@ -1,63 +1,41 @@
 # Start the whole system with:   docker compose up --build
-# Only the gateway is published to your computer; the services talk to each other on a private network.
-x-common: &common
-  restart: unless-stopped
-  environment: &common-env
-    APP_ENV: production
-    INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key-change-me}
-
+# Only the web service is published to your computer; the prediction service and the
+# database stay on a private network.
 services:
-  gateway:
-    build: ./gateway
-    <<: *common
+  web:
+    build: ./web-service
+    restart: unless-stopped
     ports:
       - "5000:5000"
     environment:
-      <<: *common-env
+      APP_ENV: production
       SECRET_KEY: ${SECRET_KEY:-dev-only-change-me}
-      AUTH_URL: http://auth:5001
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key-change-me}
       PREDICTION_URL: http://prediction:5002
-      HISTORY_URL: http://history:5003
-    depends_on:
-      auth: {condition: service_healthy}
-      prediction: {condition: service_healthy}
-      history: {condition: service_healthy}
-
-  auth:
-    build: ./auth-service
-    <<: *common
-    environment:
-      <<: *common-env
-      DATABASE_URL: postgresql://disease:disease@db:5432/auth_db
+      DATABASE_URL: postgresql://disease:disease@db:5432/disease_db
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
     depends_on:
       db: {condition: service_healthy}
+      prediction: {condition: service_healthy}
 
   prediction:
     build: ./prediction-service
-    <<: *common
-
-  history:
-    build: ./history-service
-    <<: *common
+    restart: unless-stopped
     environment:
-      <<: *common-env
-      DATABASE_URL: postgresql://disease:disease@db:5432/history_db
-    depends_on:
-      db: {condition: service_healthy}
+      APP_ENV: production
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key-change-me}
 
   db:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: disease
       POSTGRES_PASSWORD: disease
-      POSTGRES_DB: auth_db
+      POSTGRES_DB: disease_db
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U disease -d auth_db"]
+      test: ["CMD-SHELL", "pg_isready -U disease -d disease_db"]
       interval: 5s
       timeout: 5s
       retries: 10

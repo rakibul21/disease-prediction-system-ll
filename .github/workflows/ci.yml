@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - name: Tests (each service has its own SQLite file)
+      - name: Tests (the web service uses a SQLite file)
         run: python -m unittest discover -s tests -v
 
   test-postgres:
@@ -41,7 +41,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt psycopg2-binary
-      - name: Tests (auth and history services on PostgreSQL)
+      - name: Tests (web service on PostgreSQL)
         env:
           TEST_PG_URL: postgresql://disease:disease@localhost:5432
         run: python -m unittest discover -s tests -v
@@ -54,9 +54,9 @@ jobs:
         working-directory: implementation
     steps:
       - uses: actions/checkout@v4
-      - name: Build the four images and start the whole system
+      - name: Build the two images and start the whole system
         run: docker compose up -d --build
-      - name: Smoke test through the gateway
+      - name: Smoke test through the web service
         run: python3 scripts/smoke_test.py http://localhost:5000
       - name: Show logs if something failed
         if: failure()

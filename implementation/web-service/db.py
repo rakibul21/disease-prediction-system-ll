@@ -2,7 +2,7 @@
 
 Each service owns its own database. Set DATABASE_URL (for example
 postgresql://user:pass@host:5432/dbname) to use PostgreSQL. If it is not set, a local
-SQLite file is used (DATABASE_PATH, default auth.db next to this file).
+SQLite file is used (DATABASE_PATH, default web.db next to this file).
 """
 import os
 import sqlite3
@@ -10,7 +10,7 @@ import sqlite3
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 IS_PG = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 SQLITE_PATH = os.environ.get(
-    "DATABASE_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "auth.db")
+    "DATABASE_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "web.db")
 )
 
 if IS_PG:

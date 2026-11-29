@@ -1,50 +1,52 @@
-# Render.com blueprint (NOT tested): four web services and one PostgreSQL database.
-# docker-compose.yml is the tested way to run the whole system.
+# Render.com blueprint for the FREE plan (NOT tested on Render yet).
+# Two web services (web-service, prediction-service) and one free PostgreSQL database.
+# docker-compose.yml is the tested local way to run the whole system.
+#
+# Free plan facts: services sleep after 15 minutes without traffic (a wake-up takes about
+# a minute); free services cannot use Render's private network, so the web service calls
+# the prediction service by its public https URL, protected by the shared INTERNAL_API_KEY;
+# the free database is deleted 30 days after creation.
+envVarGroups:
+  - name: dps-shared
+    envVars:
+      - key: INTERNAL_API_KEY
+        generateValue: true
+
 services:
   - type: web
-    name: dps-gateway
+    name: dps-web
     runtime: docker
-    dockerContext: ./implementation/gateway
-    dockerfilePath: ./implementation/gateway/Dockerfile
+    plan: free
+    region: singapore
+    dockerContext: ./implementation/web-service
+    dockerfilePath: ./implementation/web-service/Dockerfile
     healthCheckPath: /health
     envVars:
+      - fromGroup: dps-shared
       - {key: APP_ENV, value: production}
       - {key: COOKIE_SECURE, value: "1"}
       - {key: SECRET_KEY, generateValue: true}
-      - {key: INTERNAL_API_KEY, sync: false}
-      - {key: AUTH_URL, sync: false}        # e.g. https://dps-auth.onrender.com
-      - {key: PREDICTION_URL, sync: false}
-      - {key: HISTORY_URL, sync: false}
-  - type: web
-    name: dps-auth
-    runtime: docker
-    dockerContext: ./implementation/auth-service
-    dockerfilePath: ./implementation/auth-service/Dockerfile
-    healthCheckPath: /health
-    envVars:
-      - {key: INTERNAL_API_KEY, sync: false}   # same value in every service
-      - {key: ADMIN_PASSWORD, generateValue: true}
+      - {key: ADMIN_EMAIL, value: admin@example.com}
+      - {key: ADMIN_PASSWORD, sync: false}      # you type it when the blueprint asks
       - key: DATABASE_URL
         fromDatabase: {name: dps-db, property: connectionString}
+      - {key: WEB_TIMEOUT, value: "120"}        # a sleeping prediction service needs about a minute to wake
+      - {key: SERVICE_TIMEOUT, value: "80"}
+      - {key: HEALTH_TIMEOUT, value: "80"}
+      # set after the first deploy, e.g. https://dps-prediction.onrender.com
+      - {key: PREDICTION_URL, sync: false}
   - type: web
     name: dps-prediction
     runtime: docker
+    plan: free
+    region: singapore
     dockerContext: ./implementation/prediction-service
     dockerfilePath: ./implementation/prediction-service/Dockerfile
     healthCheckPath: /health
     envVars:
-      - {key: INTERNAL_API_KEY, sync: false}
-  - type: web
-    name: dps-history
-    runtime: docker
-    dockerContext: ./implementation/history-service
-    dockerfilePath: ./implementation/history-service/Dockerfile
-    healthCheckPath: /health
-    envVars:
-      - {key: INTERNAL_API_KEY, sync: false}
-      - key: DATABASE_URL
-        fromDatabase: {name: dps-db, property: connectionString}
+      - fromGroup: dps-shared
 
 databases:
   - name: dps-db
     plan: free
+    region: singapore

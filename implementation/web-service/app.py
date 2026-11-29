@@ -1,7 +1,9 @@
-"""Gateway: the web site (pages, login session) that talks to the back-end services.
+"""Web service: the pages, the login session, user accounts and prediction history.
+
+This service owns the database (store.py).
 
 The browser only ever talks to this service. It calls the auth, prediction and history
-services over HTTP (see clients.py) and renders the pages.
+prediction service over HTTP (see clients.py) and renders the pages.
 """
 import logging
 import os
@@ -13,6 +15,8 @@ from flask import (Flask, abort, flash, redirect, render_template, request,
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import clients
+import db as database
+import store
 
 # ---------- course / team info shown in the footer and About page ----------
 COURSE = "Software Design, Dongshin University"
@@ -34,7 +38,7 @@ if not SECRET_KEY:
 logging.basicConfig(
     stream=sys.stdout,
     level=os.environ.get("LOG_LEVEL", "INFO").upper(),
-    format="%(asctime)s %(levelname)s gateway: %(message)s",
+    format="%(asctime)s %(levelname)s web: %(message)s",
 )
 
 app = Flask(__name__)
@@ -97,7 +101,7 @@ def register():
         if not name or "@" not in email or len(password) < 6:
             flash("Enter your name, a valid email and a password of at least 6 characters.", "error")
         else:
-            status, _ = clients.register(name, email, password)
+            status = store.register(name, email, password)
             if status == 201:
                 flash("Account created. Please log in.", "ok")
                 return redirect(url_for("login"))
@@ -113,8 +117,8 @@ def login():
     if request.method == "POST":
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
-        status, user = clients.login(email, password)
-        if status == 200:
+        user = store.login(email, password)
+        if user:
             session.clear()
             session.update(user_id=user["id"], name=user["name"], is_admin=bool(user["is_admin"]))
             nxt = request.args.get("next", "")
@@ -143,7 +147,7 @@ def predict():
             if status != 200:
                 flash("Prediction failed. Please try again.", "error")
             else:
-                pid = clients.save_prediction(session["user_id"], chosen, body["results"])
+                pid = store.save_prediction(session["user_id"], chosen, body["results"])
                 return redirect(url_for("result", pid=pid))
     return render_template("predict.html", symptoms=symptoms)
 
@@ -151,7 +155,7 @@ def predict():
 @app.route("/result/<int:pid>")
 @login_required
 def result(pid):
-    row = clients.prediction(pid)
+    row = store.prediction(pid)
     if not row or (row["user_id"] != session["user_id"] and not session.get("is_admin")):
         abort(404)
     top = row["results"][0][0]
@@ -169,7 +173,7 @@ def result(pid):
 @app.route("/history")
 @login_required
 def history():
-    rows = clients.history_of(session["user_id"])
+    rows = store.history_of(session["user_id"])
     items = [
         {"id": r["id"], "created_at": r["created_at"], "symptoms": r["symptoms"], "top": r["results"][0]}
         for r in rows
@@ -180,7 +184,7 @@ def history():
 @app.route("/history/<int:pid>/delete", methods=["POST"])
 @login_required
 def delete_history(pid):
-    clients.delete_prediction(pid, session["user_id"])
+    store.delete_prediction(pid, session["user_id"])
     flash("Record deleted.", "ok")
     return redirect(url_for("history"))
 
@@ -198,8 +202,8 @@ def diseases():
 @app.route("/admin")
 @admin_required
 def admin():
-    users = clients.users()
-    stats = clients.stats()
+    users = store.users()
+    stats = store.stats()
     for u in users:
         u["n"] = stats["per_user"].get(str(u["id"]), 0)
     ranked = stats["ranked"]
@@ -213,14 +217,27 @@ def admin():
 # ---------- health ----------
 @app.route("/health")
 def health():
-    """Liveness: is the gateway itself running? (Docker and load balancers use this.)"""
-    return {"status": "ok", "service": "gateway"}
+    """Liveness and database check of the web service (Docker and load balancers use this)."""
+    if not _database_ok():
+        return {"status": "unhealthy", "service": "web-service"}, 503
+    return {"status": "ok", "service": "web-service",
+            "database": "postgresql" if database.IS_PG else "sqlite"}
+
+
+def _database_ok():
+    try:
+        database.ping()
+        return True
+    except Exception:  # noqa: BLE001 - any database failure means "not healthy"
+        app.logger.exception("database check failed")
+        return False
 
 
 @app.route("/ready")
 def ready():
-    """Readiness: can the gateway reach all three services?"""
-    states = {name: clients.health(name) for name in ("auth", "prediction", "history")}
+    """Readiness: can the web service reach its database and the prediction service?"""
+    states = {"web": "ok" if _database_ok() else "down",
+              "prediction": clients.health("prediction")}
     ok = all(v == "ok" for v in states.values())
     return {"status": "ok" if ok else "degraded", "services": states}, 200 if ok else 503
 
@@ -244,7 +261,8 @@ def service_down(e):
         msg=f"The {e.service} service is not available right now. Please try again in a moment."), 503
 
 
-app.logger.info("Gateway started (env=%s)", APP_ENV)
+store.init_db()
+app.logger.info("Web service started (env=%s, database=%s)", APP_ENV, "postgresql" if database.IS_PG else "sqlite")
 
 if __name__ == "__main__":
     app.run(host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "5000")),

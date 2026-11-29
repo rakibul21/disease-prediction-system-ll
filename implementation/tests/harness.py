@@ -1,8 +1,8 @@
 """Test helpers: start the real services as separate processes, and talk to them over HTTP.
 
-Standard library only. By default every service uses a temporary SQLite file. To run the
+Standard library only. By default the web service uses a temporary SQLite file. To run the
 tests on PostgreSQL, set TEST_PG_URL to a server URL such as
-postgresql://user:pass@localhost:5432 ; two databases are created for the two services.
+postgresql://user:pass@localhost:5432 ; one database is created for the web service.
 """
 import http.cookiejar
 import json
@@ -78,7 +78,7 @@ class Client:
 
 
 def api(base, method, path, payload=None, key=KEY):
-    """Call a service directly (as the gateway would)."""
+    """Call a service directly (as the web service would)."""
     headers = {"Content-Type": "application/json"}
     if key is not None:
         headers["X-Internal-Key"] = key
@@ -93,37 +93,37 @@ def api(base, method, path, payload=None, key=KEY):
 
 
 class System:
-    """The four services running as real processes on free ports."""
+    """The two services (web and prediction) running as real processes on free ports."""
 
     def __init__(self):
         self.tmp = tempfile.mkdtemp()
-        self.ports = {n: free_port() for n in ("gateway", "auth", "prediction", "history")}
+        self.ports = {n: free_port() for n in ("web", "prediction")}
         self.procs = {}
         self.pg = os.environ.get("TEST_PG_URL", "").rstrip("/")
-        self.db_names = {}
+        self.db_name = ""
         if self.pg:
             import uuid
-            tag = uuid.uuid4().hex[:8]
-            self.db_names = {"auth": f"auth_{tag}", "history": f"hist_{tag}"}
-            self._create_pg_databases()
+            self.db_name = f"web_{uuid.uuid4().hex[:8]}"
+            self._create_pg_database()
 
-    # ---- databases ----
-    def _create_pg_databases(self):
+    # ---- database (owned by the web service) ----
+    def _create_pg_database(self):
         import psycopg2
         con = psycopg2.connect(self.pg + "/postgres")
         con.autocommit = True
-        for name in self.db_names.values():
-            con.cursor().execute(f'CREATE DATABASE "{name}"')
+        con.cursor().execute(f'CREATE DATABASE "{self.db_name}"')
         con.close()
 
-    def db_rows(self, which, sql, args=()):
-        """Plain DB-API query on the auth or history database."""
+    def _connect(self):
         if self.pg:
             import psycopg2
-            con = psycopg2.connect(f"{self.pg}/{self.db_names[which]}")
-        else:
-            import sqlite3
-            con = sqlite3.connect(os.path.join(self.tmp, f"{which}.db"))
+            return psycopg2.connect(f"{self.pg}/{self.db_name}")
+        import sqlite3
+        return sqlite3.connect(os.path.join(self.tmp, "web.db"))
+
+    def db_rows(self, sql, args=()):
+        """Plain DB-API query on the web service's database."""
+        con = self._connect()
         try:
             cur = con.cursor()
             cur.execute(sql, args)
@@ -131,13 +131,8 @@ class System:
         finally:
             con.close()
 
-    def exec(self, which, sql):
-        if self.pg:
-            import psycopg2
-            con = psycopg2.connect(f"{self.pg}/{self.db_names[which]}")
-        else:
-            import sqlite3
-            con = sqlite3.connect(os.path.join(self.tmp, f"{which}.db"))
+    def exec(self, sql):
+        con = self._connect()
         try:
             con.cursor().execute(sql)
             con.commit()
@@ -154,27 +149,24 @@ class System:
         env.pop("DATABASE_PATH", None)
         env.update(
             PORT=str(self.ports[name]), INTERNAL_API_KEY=KEY,
-            AUTH_URL=self.url("auth"), PREDICTION_URL=self.url("prediction"),
-            HISTORY_URL=self.url("history"), LOG_LEVEL="WARNING", SERVICE_TIMEOUT="3",
+            PREDICTION_URL=self.url("prediction"), LOG_LEVEL="WARNING", SERVICE_TIMEOUT="3",
         )
-        if name in ("auth", "history"):
+        if name == "web":
             if self.pg:
-                env["DATABASE_URL"] = f"{self.pg}/{self.db_names[name]}"
+                env["DATABASE_URL"] = f"{self.pg}/{self.db_name}"
             else:
-                env["DATABASE_PATH"] = os.path.join(self.tmp, f"{name}.db")
+                env["DATABASE_PATH"] = os.path.join(self.tmp, "web.db")
         self.procs[name] = subprocess.Popen(
             [sys.executable, "app.py"], cwd=os.path.join(ROOT, folder), env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
 
     def start(self):
-        for name, folder in (("auth", "auth-service"), ("prediction", "prediction-service"),
-                             ("history", "history-service"), ("gateway", "gateway")):
+        for name, folder in (("prediction", "prediction-service"), ("web", "web-service")):
             self._start(name, folder)
         for name in self.procs:
             self.wait(name)
         return self
-
     def wait(self, name, timeout=60):
         end = time.time() + timeout
         while time.time() < end:

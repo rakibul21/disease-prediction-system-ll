@@ -1,6 +1,6 @@
 """Prediction service: the knowledge base and the Naive Bayes model. Stateless, no database.
 
-REST API (JSON). Called only by the gateway, with the X-Internal-Key header.
+REST API (JSON). Called only by the web service, with the X-Internal-Key header.
     GET  /symptoms             -> 200 {symptoms: [...]}
     GET  /diseases             -> 200 {diseases: {name: info}}
     GET  /diseases/<name>      -> 200 {info} | 404

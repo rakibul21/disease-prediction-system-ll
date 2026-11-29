@@ -1,6 +1,6 @@
 """Automated tests. Each test is named after a test case (TC-xx) in the RTM.
 
-The tests start the real services (auth, prediction, history, gateway) as separate
+The tests start the real services (web and prediction) as separate
 processes and use the system only through HTTP, like a browser would.
 
 Run from the implementation folder:   python -m unittest discover -s tests -v
@@ -36,7 +36,7 @@ def tearDownModule():
 
 
 def client():
-    return Client(SYSTEM.url("gateway"))
+    return Client(SYSTEM.url("web"))
 
 
 def register(c, name="Test User", email="user@test.com", pw="secret1"):
@@ -48,17 +48,17 @@ def login(c, email="user@test.com", pw="secret1"):
 
 
 def users_rows(sql, args=()):
-    return SYSTEM.db_rows("auth", sql, args)
+    return SYSTEM.db_rows(sql, args)
 
 
 def pred_rows(sql, args=()):
-    return SYSTEM.db_rows("history", sql, args)
+    return SYSTEM.db_rows(sql, args)
 
 
 class Tests(unittest.TestCase):
     def setUp(self):
-        SYSTEM.exec("history", "DELETE FROM predictions")
-        SYSTEM.exec("auth", "DELETE FROM users WHERE is_admin=0")
+        SYSTEM.exec("DELETE FROM predictions")
+        SYSTEM.exec("DELETE FROM users WHERE is_admin=0")
 
     # ---- accounts ----
     def test_tc01_register_and_duplicate_email(self):
@@ -214,9 +214,9 @@ class Tests(unittest.TestCase):
 
     # ---- non-functional ----
     def test_tc18_nfr_usability_responsive(self):
-        with open(os.path.join(ROOT, "gateway", "static", "style.css"), encoding="utf-8") as f:
+        with open(os.path.join(ROOT, "web-service", "static", "style.css"), encoding="utf-8") as f:
             css = f.read()
-        with open(os.path.join(ROOT, "gateway", "templates", "base.html"), encoding="utf-8") as f:
+        with open(os.path.join(ROOT, "web-service", "templates", "base.html"), encoding="utf-8") as f:
             base = f.read()
         self.assertIn("@media", css)
         self.assertIn('name="viewport"', base)
@@ -229,7 +229,7 @@ class Tests(unittest.TestCase):
         register(c)
         login(c)
         t = time.time()
-        c.post("/predict", data={"symptoms": DENGUE})  # whole path: gateway, prediction and history services
+        c.post("/predict", data={"symptoms": DENGUE})  # whole path: web service, prediction service and the database
         self.assertLess(time.time() - t, 1.0)
 
     def test_tc20_nfr_security_sql_injection_and_roles(self):
@@ -240,7 +240,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(c.get("/admin").status_code, 302)  # visitor, not admin
 
     def test_tc21_nfr_offline_and_portable(self):
-        tdir = os.path.join(ROOT, "gateway", "templates")
+        tdir = os.path.join(ROOT, "web-service", "templates")
         for f in os.listdir(tdir):
             with open(os.path.join(tdir, f), encoding="utf-8") as fh:
                 self.assertIsNone(re.search(r'(src|href)="https?://', fh.read()), f)
@@ -250,10 +250,10 @@ class Tests(unittest.TestCase):
         self.assertTrue(reqs[0].lower().startswith("flask"))
 
     def test_tc22_nfr_maintainability_modules(self):
-        for f in ("gateway/app.py", "gateway/clients.py", "auth-service/app.py", "history-service/app.py",
+        for f in ("web-service/app.py", "web-service/store.py", "web-service/clients.py",
                   "prediction-service/app.py", "prediction-service/model.py", "prediction-service/data.py"):
             self.assertTrue(os.path.exists(os.path.join(ROOT, f)), f)
-        self.assertGreaterEqual(len(os.listdir(os.path.join(ROOT, "gateway", "templates"))), 9)
+        self.assertGreaterEqual(len(os.listdir(os.path.join(ROOT, "web-service", "templates"))), 9)
 
     def test_tc23_nfr_reliability_bad_input(self):
         c = client()
@@ -265,13 +265,13 @@ class Tests(unittest.TestCase):
 
     # ---- cloud readiness ----
     def test_tc24_nfr_cloud_ready(self):
-        for name in ("gateway", "auth", "prediction", "history"):
+        for name in ("web", "prediction"):
             r = Client(SYSTEM.url(name)).get("/health")  # probe used by Docker and load balancers
             self.assertEqual(r.status_code, 200, name)
             self.assertEqual(r.get_json()["status"], "ok", name)
         for f in ("docker-compose.yml", ".env.example", "run_local.py"):
             self.assertTrue(os.path.exists(os.path.join(ROOT, f)), f)
-        for folder in ("gateway", "auth-service", "prediction-service", "history-service"):
+        for folder in ("web-service", "prediction-service"):
             for f in ("Dockerfile", "gunicorn.conf.py", "requirements-cloud.txt"):
                 self.assertTrue(os.path.exists(os.path.join(ROOT, folder, f)), folder + "/" + f)
             with open(os.path.join(ROOT, folder, "Dockerfile"), encoding="utf-8") as fh:
@@ -279,54 +279,55 @@ class Tests(unittest.TestCase):
 
     # ---- microservices ----
     def test_tc25_nfr_microservices_independence(self):
-        # each service has its own database, with only its own tables
+        # the web service owns the database (users and predictions); the prediction service has none
         self.assertEqual(len(users_rows("SELECT 1 FROM users")) >= 1, True)
-        with self.assertRaises(Exception):
-            users_rows("SELECT 1 FROM predictions")
-        with self.assertRaises(Exception):
-            pred_rows("SELECT 1 FROM users")
-        # services accept calls only from the gateway (they check the shared key)
-        for name, path in (("auth", "/users"), ("history", "/stats"), ("prediction", "/symptoms")):
-            self.assertEqual(api(SYSTEM.url(name), "GET", path, key=None)[0], 403, name)
-            self.assertEqual(api(SYSTEM.url(name), "GET", path, key="wrong")[0], 403, name)
-            self.assertEqual(api(SYSTEM.url(name), "GET", path, key=KEY)[0], 200, name)
+        pred_rows("SELECT 1 FROM predictions")
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "prediction-service", "db.py")))
+        # the prediction service accepts calls only from the web service (it checks the shared key)
+        for path in ("/symptoms", "/diseases", "/model"):
+            self.assertEqual(api(SYSTEM.url("prediction"), "GET", path, key=None)[0], 403, path)
+            self.assertEqual(api(SYSTEM.url("prediction"), "GET", path, key="wrong")[0], 403, path)
+            self.assertEqual(api(SYSTEM.url("prediction"), "GET", path, key=KEY)[0], 200, path)
         # the prediction service is stateless and works on its own
         status, body = api(SYSTEM.url("prediction"), "POST", "/predict", {"symptoms": DENGUE})
         self.assertEqual((status, body["results"][0][0]), (200, "Dengue"))
         self.assertEqual(api(SYSTEM.url("prediction"), "POST", "/predict", {"symptoms": ["fever"]})[0], 400)
-        # the history service stores a user id only, with no link to the user table
-        status, body = api(SYSTEM.url("history"), "POST", "/predictions",
-                           {"user_id": 99, "symptoms": ["fever", "cough"], "results": [["Common Cold", 50.0]]})
-        self.assertEqual(status, 201)
-        self.assertEqual(api(SYSTEM.url("history"), "DELETE", f"/predictions/{body['id']}?user_id=1")[1]["deleted"], 0)
-        self.assertEqual(api(SYSTEM.url("history"), "DELETE", f"/predictions/{body['id']}?user_id=99")[1]["deleted"], 1)
-        # the gateway reports the state of every service
+        # a user can delete only their own record
+        a, b = client(), client()
+        register(a)
+        login(a)
+        register(b, name="B", email="b@test.com")
+        login(b, email="b@test.com")
+        pid = a.post("/predict", data={"symptoms": DENGUE}).headers["Location"].rsplit("/", 1)[1]
+        b.post(f"/history/{pid}/delete")
+        self.assertEqual(len(pred_rows("SELECT 1 FROM predictions WHERE id=?".replace("?", pid))), 1)
+        # the web service reports the state of both services
         r = client().get("/ready")
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.get_json()["services"], {"auth": "ok", "prediction": "ok", "history": "ok"})
+        self.assertEqual(r.get_json()["services"], {"web": "ok", "prediction": "ok"})
 
 
 class ResilienceTests(unittest.TestCase):
-    """TC-26: when one service stops, the rest of the system keeps working."""
+    """TC-26: when the prediction service stops, the rest of the system keeps working."""
 
     def test_tc26_nfr_fault_isolation(self):
         own = System().start()
         try:
-            c = Client(own.url("gateway"))
+            c = Client(own.url("web"))
             register(c)
             login(c)
-            own.stop("history")                                     # history service goes down
-            self.assertEqual(c.get("/history").status_code, 503)    # clear message, not a crash
-            self.assertIn(b"history service is not available", c.get("/history").data)
-            self.assertEqual(c.get("/diseases").status_code, 200)   # pages that do not need it still work
-            self.assertEqual(c.get("/predict").status_code, 200)
+            self.assertEqual(c.post("/predict", data={"symptoms": DENGUE}).status_code, 302)
+            own.stop("prediction")                                  # the prediction service goes down
+            r = c.get("/diseases")                                  # pages that need it: clear message
+            self.assertEqual(r.status_code, 503)                    # not a crash
+            self.assertIn(b"prediction service is not available", r.data)
+            self.assertEqual(c.get("/history").status_code, 200)    # pages that do not need it still work
             self.assertEqual(c.get("/").status_code, 200)
-            self.assertEqual(c.get("/ready").status_code, 503)      # readiness shows the failed service
-            self.assertEqual(c.get("/ready").get_json()["services"]["history"], "down")
-            self.assertEqual(c.get("/health").status_code, 200)     # the gateway itself is alive
-            own.stop("prediction")                                  # now prediction is down too
             self.assertEqual(c.get("/about").status_code, 200)
-            self.assertEqual(login(Client(own.url("gateway"))).status_code, 302)  # login still works (auth)
+            self.assertEqual(login(Client(own.url("web"))).status_code, 302)  # login still works
+            self.assertEqual(c.get("/ready").status_code, 503)      # readiness shows the failed service
+            self.assertEqual(c.get("/ready").get_json()["services"]["prediction"], "down")
+            self.assertEqual(c.get("/health").status_code, 200)     # the web service itself is alive
         finally:
             own.stop()
 
