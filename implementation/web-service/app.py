@@ -62,6 +62,15 @@ app.jinja_env.globals.update(COURSE=COURSE, PROFESSOR=PROFESSOR, TEAM=TEAM)
 
 
 # ---------- auth helpers ----------
+def safe_next(target: str):
+    """Return `target` only if it is a path on this site (e.g. /history).
+
+    Blocks open redirects such as //evil.com, /\\evil.com or https://evil.com.
+    """
+    if target.startswith("/") and not target.startswith(("//", "/\\")):
+        return target
+    return None
+
 def login_required(f):
     @wraps(f)
     def wrapper(*a, **kw):
@@ -121,8 +130,7 @@ def login():
         if user:
             session.clear()
             session.update(user_id=user["id"], name=user["name"], is_admin=bool(user["is_admin"]))
-            nxt = request.args.get("next", "")
-            return redirect(nxt if nxt.startswith("/") else url_for("predict"))
+            return redirect(safe_next(request.args.get("next", "")) or url_for("predict"))
         flash("Wrong email or password.", "error")
     return render_template("login.html")
 
