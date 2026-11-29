@@ -62,14 +62,13 @@ app.jinja_env.globals.update(COURSE=COURSE, PROFESSOR=PROFESSOR, TEAM=TEAM)
 
 
 # ---------- auth helpers ----------
-def safe_next(target: str):
-    """Return `target` only if it is a path on this site (e.g. /history).
+def safe_next(target):
+    """Return `target` only if it is a path on this site (blocks open redirects like //evil.com)."""
+    if not target.startswith("/") or target.startswith(("//", "/\\")) or "\n" in target or "\r" in target:
+        return ""
+    return target
 
-    Blocks open redirects such as //evil.com, /\\evil.com or https://evil.com.
-    """
-    if target.startswith("/") and not target.startswith(("//", "/\\")):
-        return target
-    return None
+
 
 def login_required(f):
     @wraps(f)

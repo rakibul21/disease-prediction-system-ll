@@ -238,6 +238,14 @@ class Tests(unittest.TestCase):
         r = c.post("/login", data={"email": "' OR 1=1 --", "password": "x"})
         self.assertIn(b"Wrong email or password", r.data)
         self.assertEqual(c.get("/admin").status_code, 302)  # visitor, not admin
+        # the login "next" address cannot send the user to another site (open redirect)
+        for bad in ("//evil.com", "/\\evil.com", "https://evil.com"):
+            r = c.post("/login?next=" + bad.replace("\\", "%5C"), data={"email": "user@test.com", "password": "secret1"})
+            self.assertEqual(r.status_code, 302)
+            self.assertNotIn("evil.com", r.headers["Location"], bad)
+        r = login(c)
+        r = c.post("/login?next=/history", data={"email": "user@test.com", "password": "secret1"})
+        self.assertTrue(r.headers["Location"].endswith("/history"))
 
     def test_tc21_nfr_offline_and_portable(self):
         tdir = os.path.join(ROOT, "web-service", "templates")
