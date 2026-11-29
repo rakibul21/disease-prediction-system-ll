@@ -27,6 +27,6 @@
   {% endwith %}
   {% block content %}{% endblock %}
 </main>
-<footer>{{ COURSE }} &middot; Prof. {{ PROFESSOR }} &middot; Team: {% for m in TEAM %}{{ m.name }} ({{ m.id }}){% if not loop.last %}, {% endif %}{% endfor %}<br>Educational project - not a substitute for professional medical advice.</footer>
+<footer>{{ COURSE }} &middot; Prof. {{ PROFESSOR }} &middot; Team: {% for m in TEAM %}{{ m.name }} ({{ m.id }}){% if not loop.last %}, {% endif %}{% endfor %}<br></footer>
 </body>
 </html>
