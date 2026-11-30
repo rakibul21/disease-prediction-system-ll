@@ -34,6 +34,8 @@ def call(service, method, path, payload=None, params=None, timeout=None):
         with urllib.request.urlopen(req, timeout=timeout or TIMEOUT) as resp:
             return resp.status, _json(resp.read())
     except urllib.error.HTTPError as e:   # the service answered with 4xx/5xx
+        if e.code in (502, 503, 504):     # the platform's proxy answers this while a service is down or waking up
+            raise ServiceUnavailable(service) from e
         return e.code, _json(e.read())
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise ServiceUnavailable(service) from e
@@ -50,29 +52,40 @@ def _json(raw):
 _cache = {}
 
 
+def _get(path, key):
+    """GET from the prediction service and return body[key]; any bad answer means 'not available'."""
+    status, body = call("prediction", "GET", path)
+    if status != 200 or not isinstance(body, dict) or key not in body:
+        raise ServiceUnavailable("prediction")
+    return body[key]
+
+
 def symptoms():
     """The symptom list never changes while the service runs, so keep it in memory."""
     if "symptoms" not in _cache:
-        _cache["symptoms"] = call("prediction", "GET", "/symptoms")[1]["symptoms"]
+        _cache["symptoms"] = _get("/symptoms", "symptoms")
     return _cache["symptoms"]
 
 
 def diseases():
     if "diseases" not in _cache:
-        _cache["diseases"] = call("prediction", "GET", "/diseases")[1]["diseases"]
+        _cache["diseases"] = _get("/diseases", "diseases")
     return _cache["diseases"]
 
 
 def disease(name):
-    return diseases().get(name) or call("prediction", "GET", "/diseases/" + urllib.parse.quote(name))[1]["info"]
+    return diseases().get(name) or _get("/diseases/" + urllib.parse.quote(name), "info")
 
 
 def predict(chosen):
-    return call("prediction", "POST", "/predict", {"symptoms": chosen})
+    status, body = call("prediction", "POST", "/predict", {"symptoms": chosen})
+    if status not in (200, 400) or not isinstance(body, dict):
+        raise ServiceUnavailable("prediction")
+    return status, body
 
 
 def model_accuracy():
-    return call("prediction", "GET", "/model")[1]["accuracy"] * 100
+    return _get("/model", "accuracy") * 100
 
 
 # ---- health ----
