@@ -21,7 +21,7 @@ Project: Disease Prediction System, Software Design (II), Dongshin University
 | Risk management plan | A/R | C | R | I |
 | Requirements gathering (SRS sections 1 to 4) | A/R | C | C | C |
 | Use case, context and sequence diagrams | A/R | C | R | I |
-| ER diagram and conceptual data model | A/R | C | C | I |
+| ER diagram and conceptual data model | A/R | R | C | I |
 | System and software architecture | A/R | C | C | I |
 | **Execute phase activities** | | | | |
 | Database and backend implementation | A/R | I | I | I |
